@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
+import { supabase, isSupabaseConfigured } from './supabaseClient.js';
+
 import {
   Camera,
   Download,
@@ -24,6 +26,8 @@ import {
 
 const POSITIONS = ['Forward', 'Goal Keeper', 'Defender'];
 const FIXED_BASE_PRICE = '₹10';
+const SUPABASE_TABLE = 'members';
+const SUPABASE_BUCKET = 'MPL';
 
 const INITIAL_STATE = {
   name: '',
@@ -84,12 +88,14 @@ export default function App() {
   const [photoSrc, setPhotoSrc] = useState('');
   const [photoName, setPhotoName] = useState('');
   const [logoImg, setLogoImg] = useState(null);
+  const [mplLogoImg, setMplLogoImg] = useState(null);
   const [stadiumBgImg, setStadiumBgImg] = useState(null);
   const [photoImg, setPhotoImg] = useState(null);
   const [fontsReady, setFontsReady] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [downloaded, setDownloaded] = useState(false);
+  const [saveStatus, setSaveStatus] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [previewDataUrl, setPreviewDataUrl] = useState('');
   const [canShareFiles, setCanShareFiles] = useState(false);
@@ -136,6 +142,11 @@ export default function App() {
     logo.onload = () => setLogoImg(logo);
     logo.src = '/uasc-logo.png';
 
+    const mpl = new Image();
+    mpl.crossOrigin = 'anonymous';
+    mpl.onload = () => setMplLogoImg(mpl);
+    mpl.src = '/mpl-logo.png';
+
     const bg = new Image();
     bg.crossOrigin = 'anonymous';
     bg.onload = () => setStadiumBgImg(bg);
@@ -154,8 +165,8 @@ export default function App() {
 
   useEffect(() => {
     if (!canvasRef.current) return;
-    renderPoster(canvasRef.current, form, { logoImg, stadiumBgImg, photoImg });
-  }, [form, logoImg, stadiumBgImg, photoImg, fontsReady]);
+    renderPoster(canvasRef.current, form, { logoImg, mplLogoImg, stadiumBgImg, photoImg });
+  }, [form, logoImg, mplLogoImg, stadiumBgImg, photoImg, fontsReady]);
 
   const loadPhotoFile = useCallback(async (file) => {
     if (!file || !file.type.startsWith('image/')) {
@@ -199,6 +210,8 @@ export default function App() {
     setPhotoName('');
     setPhotoImg(null);
     setDownloaded(false);
+    setSaveStatus('');
+    setErrorMsg('');
   };
 
   const handlePointerDown = (e) => {
@@ -229,14 +242,61 @@ export default function App() {
     dragStateRef.current.active = false;
   };
 
+  // Upload generated poster to Supabase Storage and insert form row into `members`
+  const savePosterToSupabase = async (posterBlob) => {
+    if (!isSupabaseConfigured || !supabase) {
+      return { ok: false, message: 'Supabase env keys not configured.' };
+    }
+
+    const cleanSlug = (form.name || 'player')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || 'player';
+    const filePath = `${Date.now()}-${cleanSlug}.jpg`;
+
+    const { error: uploadError } = await supabase.storage
+      .from(SUPABASE_BUCKET)
+      .upload(filePath, posterBlob, {
+        contentType: 'image/jpeg',
+        cacheControl: '3600',
+        upsert: false,
+      });
+
+    if (uploadError) {
+      throw new Error(`Storage upload failed (${SUPABASE_BUCKET}): ${uploadError.message}`);
+    }
+
+    const { data: urlData } = supabase.storage
+      .from(SUPABASE_BUCKET)
+      .getPublicUrl(filePath);
+
+    const imageUrl = urlData?.publicUrl || '';
+
+    const { error: insertError } = await supabase.from(SUPABASE_TABLE).insert({
+      name: form.name.trim(),
+      age: Number(form.age),
+      position: form.position,
+      image_url: imageUrl,
+    });
+
+    if (insertError) {
+      throw new Error(`Database save failed (${SUPABASE_TABLE}): ${insertError.message}`);
+    }
+
+    return { ok: true, imageUrl };
+  };
+
   const handleDownload = async () => {
     if (!isFormComplete || downloading) return;
     setDownloading(true);
     setErrorMsg('');
+    setSaveStatus('');
     try {
-      const dataUrl = await exportPosterDataUrl(form, { logoImg, stadiumBgImg, photoImg });
+      const dataUrl = await exportPosterDataUrl(form, { logoImg, mplLogoImg, stadiumBgImg, photoImg });
       const filename = sanitizeFilename(form.name, 'jpg');
 
+      // 1. Trigger local poster download right away (compact JPEG data URL for mobile compatibility)
       const a = document.createElement('a');
       a.href = dataUrl;
       a.download = filename;
@@ -249,7 +309,23 @@ export default function App() {
       }, 250);
 
       setDownloaded(true);
-      setTimeout(() => setDownloaded(false), 2200);
+      setSaveStatus('Saving to Supabase…');
+
+      // 2. Upload the generated poster and save form details in Supabase
+      try {
+        const posterBlob = await exportPosterBlob(form, { logoImg, mplLogoImg, stadiumBgImg, photoImg });
+        if (!posterBlob) throw new Error('Could not prepare poster image for upload.');
+        await savePosterToSupabase(posterBlob);
+        setSaveStatus('Saved to Supabase ✓');
+      } catch (supaErr) {
+        setSaveStatus('');
+        setErrorMsg(supaErr?.message || 'Poster downloaded, but Supabase save failed.');
+      }
+
+      setTimeout(() => {
+        setDownloaded(false);
+        setSaveStatus('');
+      }, 3200);
     } catch (err) {
       setErrorMsg(err?.message || 'Download failed. Try Preview → long-press image to save.');
     } finally {
@@ -261,7 +337,7 @@ export default function App() {
     if (!isFormComplete) return;
     setErrorMsg('');
     try {
-      const blob = await exportPosterBlob(form, { logoImg, stadiumBgImg, photoImg });
+      const blob = await exportPosterBlob(form, { logoImg, mplLogoImg, stadiumBgImg, photoImg });
       if (!blob) return;
       const file = new File([blob], sanitizeFilename(form.name, 'jpg'), { type: 'image/jpeg' });
       await navigator.share({
@@ -277,7 +353,7 @@ export default function App() {
   };
 
   const handleOpenFullscreen = async () => {
-    const dataUrl = await exportPosterDataUrl(form, { logoImg, stadiumBgImg, photoImg });
+    const dataUrl = await exportPosterDataUrl(form, { logoImg, mplLogoImg, stadiumBgImg, photoImg });
     setPreviewDataUrl(dataUrl);
   };
 
@@ -498,6 +574,10 @@ export default function App() {
             {errorMsg ? (
               <div className="error-hint" role="alert">
                 {errorMsg}
+              </div>
+            ) : saveStatus ? (
+              <div className="status-hint" role="status">
+                {saveStatus}
               </div>
             ) : !isFormComplete ? (
               <div className="missing-hint">

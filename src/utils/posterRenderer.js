@@ -206,13 +206,34 @@ function drawCornerGoldAccents(ctx, W, H, rand) {
   ctx.restore();
 }
 
-// ---------- Club Logo (Centered Top — NO MPL crest!) ----------
-function drawClubLogo(ctx, logoImg, cx, cy, radius) {
+// ---------- Dual Header Logos: MPL Logo (Left) | UASC Club Logo (Right) ----------
+function drawDualHeaderLogos(ctx, mplLogoImg, clubLogoImg, W) {
+  const cy = 96;
+  const r = 68;
+  const leftCx = W / 2 - 116;  // 424
+  const rightCx = W / 2 + 116; // 656
+
+  // Left: Official MPL logo on crisp white medallion with gold border
+  drawBadgeLogo(ctx, mplLogoImg, leftCx, cy, r, '#ffffff', 0.84, 'MPL');
+
+  // Center subtle vertical gold divider
+  ctx.save();
+  const divGrad = makeGoldGradient(ctx, W / 2, cy - 46, W / 2, cy + 46, true);
+  ctx.fillStyle = divGrad;
+  ctx.globalAlpha = 0.72;
+  ctx.fillRect(W / 2 - 2, cy - 46, 4, 92);
+  ctx.restore();
+
+  // Right: UASC Club logo on black medallion with gold border
+  drawBadgeLogo(ctx, clubLogoImg, rightCx, cy, r, '#000000', 1.0, 'UASC');
+}
+
+function drawBadgeLogo(ctx, img, cx, cy, radius, bgColor, innerScale = 1, fallbackText = '') {
   ctx.save();
 
-  // Golden radial halo behind club logo
+  // Golden radial halo behind badge
   const halo = ctx.createRadialGradient(cx, cy, radius * 0.65, cx, cy, radius * 1.48);
-  halo.addColorStop(0, 'rgba(248, 200, 62, 0.48)');
+  halo.addColorStop(0, 'rgba(248, 200, 62, 0.45)');
   halo.addColorStop(0.55, 'rgba(248, 190, 40, 0.14)');
   halo.addColorStop(1, 'rgba(248, 190, 40, 0)');
   ctx.fillStyle = halo;
@@ -220,10 +241,10 @@ function drawClubLogo(ctx, logoImg, cx, cy, radius) {
   ctx.arc(cx, cy, radius * 1.48, 0, Math.PI * 2);
   ctx.fill();
 
-  // Crisp gold rim shadow
+  // Outer metallic gold rim with shadow
   ctx.shadowColor = 'rgba(0, 0, 0, 0.7)';
-  ctx.shadowBlur = 24;
-  ctx.shadowOffsetY = 8;
+  ctx.shadowBlur = 22;
+  ctx.shadowOffsetY = 7;
   ctx.beginPath();
   ctx.arc(cx, cy, radius + 4, 0, Math.PI * 2);
   ctx.fillStyle = makeGoldGradient(ctx, cx - radius, cy - radius, cx + radius, cy + radius, true);
@@ -231,25 +252,26 @@ function drawClubLogo(ctx, logoImg, cx, cy, radius) {
   ctx.shadowBlur = 0;
   ctx.shadowOffsetY = 0;
 
-  // Inner black backing
+  // Inner circle backing
   ctx.beginPath();
-  ctx.arc(cx, cy, radius + 1, 0, Math.PI * 2);
-  ctx.fillStyle = '#000000';
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.fillStyle = bgColor;
   ctx.fill();
 
-  if (logoImg && logoImg.complete && logoImg.naturalWidth > 0) {
+  if (img && img.complete && img.naturalWidth > 0) {
     ctx.save();
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
     ctx.clip();
-    ctx.drawImage(logoImg, cx - radius, cy - radius, radius * 2, radius * 2);
+    const drawR = radius * innerScale;
+    ctx.drawImage(img, cx - drawR, cy - drawR, drawR * 2, drawR * 2);
     ctx.restore();
   } else {
-    ctx.fillStyle = '#f2be2e';
+    ctx.fillStyle = bgColor === '#ffffff' ? '#041236' : '#f2be2e';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = 'bold 42px "Montserrat", sans-serif';
-    ctx.fillText('UASC', cx, cy);
+    ctx.font = 'bold 34px "Montserrat", sans-serif';
+    ctx.fillText(fallbackText, cx, cy);
   }
 
   ctx.restore();
@@ -931,8 +953,8 @@ export function renderPoster(canvas, data, assets) {
   // 2. Subtle Glowing Football Silhouette tucked to the right of the enlarged hero frame
   drawFootballSilhouette(ctx, data.position, 962, 628, 0.56);
 
-  // 3. Top Header: UASC Club Logo ONLY (MPL logo removed) + Gold Title Banner
-  drawClubLogo(ctx, assets?.logoImg, POSTER_WIDTH / 2, 96, 72);
+  // 3. Top Header: Official MPL Logo & UASC Club Logo + Gold Title Banner
+  drawDualHeaderLogos(ctx, assets?.mplLogoImg, assets?.logoImg, POSTER_WIDTH);
   drawHeaderBanner(ctx, POSTER_WIDTH);
 
   // 4. Center Hero Hexagonal Player Photo Frame (enlarged for clear face visibility)
